@@ -22,6 +22,7 @@ const TimeTrackerContent = () => {
     currentTask,
     tasks,
     archivedDays,
+    todoItems,
     startDay,
     endDay,
     startNewTask,
@@ -62,8 +63,8 @@ const TimeTrackerContent = () => {
     deleteTask(taskId);
   };
 
-  const handlePostDay = () => {
-    postDay();
+  const handlePostDay = (notes?: string) => {
+    postDay(notes);
   };
 
   const totalHours = useMemo(
@@ -87,6 +88,8 @@ const TimeTrackerContent = () => {
             tasks={tasks}
             totalDuration={getTotalDayDuration()}
             dayStartTime={dayStartTime}
+            currentTask={currentTask}
+            todoItems={todoItems}
             onPostDay={handlePostDay}
           />
         </div>

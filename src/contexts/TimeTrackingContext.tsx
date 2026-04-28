@@ -366,6 +366,7 @@ export const TimeTrackingProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [isDayStarted, dayStartTime, currentTask, tasks]);
 
   // Save current day data when it changes (with stable reference)
+  // This version catches errors silently for non-critical operations
   const saveCurrentDay = useCallback(async () => {
     if (!dataService) return;
 
@@ -376,6 +377,23 @@ export const TimeTrackingProvider: React.FC<{ children: React.ReactNode }> = ({
       setLastSyncTime(new Date());
     } catch (error) {
       console.error('❌ Error saving current day:', error);
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [dataService]);
+
+  // Save current day data with error throwing (for critical operations)
+  // This version throws errors so callers can handle failures and rollback
+  const saveCurrentDayCritical = useCallback(async () => {
+    if (!dataService) {
+      throw new Error("Data service not available");
+    }
+
+    try {
+      setIsSyncing(true);
+      const state = latestStateRef.current;
+      await dataService.saveCurrentDay(state);
+      setLastSyncTime(new Date());
     } finally {
       setIsSyncing(false);
     }
@@ -542,7 +560,7 @@ export const TimeTrackingProvider: React.FC<{ children: React.ReactNode }> = ({
       });
   };
 
-  const startNewTask = (
+  const startNewTask = async (
     title: string,
     description?: string,
     project?: string,
@@ -550,6 +568,17 @@ export const TimeTrackingProvider: React.FC<{ children: React.ReactNode }> = ({
     category?: string
   ) => {
     const now = new Date();
+
+    // Save snapshot of current state for potential rollback
+    const snapshot = {
+      currentTask: currentTask,
+      tasks: [...tasks],
+      hasUnsavedChanges: hasUnsavedChanges
+    };
+
+    // Determine start time: use dayStartTime for first task, otherwise use current time
+    const taskStartTime =
+      tasks.length === 0 && dayStartTime ? dayStartTime : now;
 
     // End current task if exists
     if (currentTask) {
@@ -562,10 +591,6 @@ export const TimeTrackingProvider: React.FC<{ children: React.ReactNode }> = ({
         prev.map(t => (t.id === currentTask.id ? updatedTask : t))
       );
     }
-
-    // Determine start time: use dayStartTime for first task, otherwise use current time
-    const taskStartTime =
-      tasks.length === 0 && dayStartTime ? dayStartTime : now;
 
     // Create new task
     const newTask: Task = {
@@ -581,8 +606,37 @@ export const TimeTrackingProvider: React.FC<{ children: React.ReactNode }> = ({
     setTasks(prev => [...prev, newTask]);
     setCurrentTask(newTask);
     setHasUnsavedChanges(true);
-    // Save immediately since this is a critical action
-    saveImmediately();
+
+    // Try to save, rollback on failure
+    try {
+      await saveCurrentDayCritical();
+    } catch (error) {
+      console.error('❌ Failed to save after starting new task:', error);
+
+      // Rollback to snapshot state
+      setTasks(snapshot.tasks);
+      setCurrentTask(snapshot.currentTask);
+      setHasUnsavedChanges(snapshot.hasUnsavedChanges);
+
+      // Show error notification to user
+      toast({
+        title: 'Failed to Start New Task',
+        description: `Could not save the task changes. Your previous timer has been restored. Error: ${error instanceof Error ? error.message : 'Unknown error'}`,
+        variant: 'destructive',
+        duration: 7000
+      });
+
+      return;
+    }
+
+    // If there was a previous task that was stopped, show a friendly message
+    if (snapshot.currentTask) {
+      toast({
+        title: 'Task Switched',
+        description: `"${snapshot.currentTask.title}" has been stopped. "${newTask.title}" is now running.`,
+        duration: 3000
+      });
+    }
   };
 
   const updateTask = (taskId: string, updates: Partial<Task>) => {
